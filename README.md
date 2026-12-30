@@ -29,7 +29,7 @@ Good to know:
 
 - Keys go to whichever window is active. While that is ClickClack itself, it waits, so you can press Start and then switch to the window you want.
 - If another program already uses F6, ClickClack takes the next free key (F7, F8...) and shows it on the Start and Stop buttons.
-- Windows blocks the hotkey, clicks and keys while a program that runs as administrator is active. ClickClack notices, and when you switch back to it, it offers to restart as administrator.
+- ClickClack asks for administrator rights when it starts. Without them, Windows would block its hotkey, clicks and keys in games and programs that run as administrator.
 - Clicks and keys are held for up to 35 ms, so that games which check input once per frame see them.
 - A recording contains every key you press while recording, passwords included. It stays in memory unless you save it.
 - Settings are kept in `%APPDATA%\ClickClack\settings.ini`.

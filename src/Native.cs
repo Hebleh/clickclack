@@ -44,8 +44,6 @@ namespace ClickClack
         [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
         [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterWindowMessage(string name);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint vk);
         [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hwnd, int id);
         [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr module, uint thread);
@@ -57,7 +55,6 @@ namespace ClickClack
         [DllImport("winmm.dll")] public static extern uint timeEndPeriod(uint ms);
 
         static readonly uint OwnPid = (uint)Process.GetCurrentProcess().Id;
-        static readonly uint ProbeMessage = RegisterWindowMessage("ClickClack.Probe");
 
         // ---- input ----
 
@@ -137,25 +134,11 @@ namespace ClickClack
             }
         }
 
-        public static bool IsOwnWindowAt(POINT p) { return IsOwn(WindowAt(new Point(p.X, p.Y))); }
-
-        public static IntPtr ActiveWindow { get { return GetForegroundWindow(); } }
-
-        public static IntPtr WindowAt(Point p)
+        public static bool IsOwnWindowAt(POINT p)
         {
             IntPtr old = UsePhysicalPixels();
-            try { return WindowFromPoint(new POINT { X = p.X, Y = p.Y }); }
+            try { return IsOwn(WindowFromPoint(p)); }
             finally { SetDpiContext(old); }
-        }
-
-        /// <summary>
-        /// Windows silently drops input meant for a program with higher rights. SendInput does not report that,
-        /// but posting a message is refused for the same reason. This one is private to ClickClack, so others ignore it.
-        /// </summary>
-        public static bool IsOutOfReach(IntPtr hwnd)
-        {
-            return hwnd != IntPtr.Zero && !PostMessage(hwnd, ProbeMessage, IntPtr.Zero, IntPtr.Zero)
-                && Marshal.GetLastWin32Error() == 5 /* ERROR_ACCESS_DENIED */;
         }
 
         public static bool IsOwnWindowActive() { return IsOwn(GetForegroundWindow()); }

@@ -11,10 +11,6 @@ namespace ClickClack
         readonly ManualResetEvent stop = new ManualResetEvent(false);
         readonly Stopwatch clock = Stopwatch.StartNew();
         Thread thread;
-        IntPtr lastTarget;
-
-        /// <summary>The job ended because its target runs as administrator and ClickClack does not.</summary>
-        public bool Blocked { get; private set; }
 
         public static Worker Start(Action<Worker> job, Control ui, Action<Worker> finished)
         {
@@ -52,14 +48,6 @@ namespace ClickClack
                 if (stop.WaitOne(ms)) return false;
                 if (time <= Now) return true;
             }
-        }
-
-        /// <summary>Returns false, and sets Blocked, if Windows would drop input sent to this window.</summary>
-        public bool CanReach(IntPtr target)
-        {
-            if (target == lastTarget) return true;
-            lastTarget = target;
-            return !(Blocked = Native.IsOutOfReach(target));
         }
 
         /// <summary>
@@ -101,13 +89,12 @@ namespace ClickClack
             {
                 if (Keyboard)
                 {
-                    if (!w.WaitForOtherWindow() || !w.CanReach(Native.ActiveWindow)) return;
+                    if (!w.WaitForOtherWindow()) return;
                     PressKey(w, hold);
                 }
                 else
                 {
                     if (FixedPosition) Native.Cursor = Position;
-                    if (!w.CanReach(Native.WindowAt(Native.Cursor))) return;
                     for (int i = 0; i < Presses; i++)
                     {
                         if (i > 0) w.Sleep(hold);

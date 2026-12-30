@@ -1,16 +1,13 @@
 using System;
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Drawing;
 using System.Reflection;
-using System.Security.Principal;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("ClickClack")]
 [assembly: AssemblyProduct("ClickClack")]
 [assembly: AssemblyDescription("Lightweight mouse and keyboard auto clicker")]
 [assembly: AssemblyCopyright("MIT License")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 namespace ClickClack
 {
@@ -44,10 +41,6 @@ namespace ClickClack
         Keys hotkeyKey; // settings.Hotkey, or a stand-in while another program holds that
         Worker worker;
         bool busy; // a dialog of ours is open
-
-        readonly Timer watch = new Timer { Interval = 500 };
-        IntPtr lastActive;
-        bool sawAdministratorWindow, askedAboutAdministrator;
 
         public MainForm()
         {
@@ -117,9 +110,6 @@ namespace ClickClack
             record.Click += delegate { OpenRecorder(); };
             ShowInputMode();
             ActiveControl = start;
-
-            watch.Tick += delegate { WatchActiveWindow(); };
-            watch.Start();
         }
 
         // ---- running ----
@@ -146,12 +136,7 @@ namespace ClickClack
                 return;
             }
             hotkey.AcceptAnyModifier(hotkeyKey, true);
-            worker = Worker.Start(job.Run, this, delegate(Worker w)
-            {
-                if (w != worker) return;
-                StopClicking();
-                if (w.Blocked) OfferAdministrator("That window");
-            });
+            worker = Worker.Start(job.Run, this, delegate(Worker w) { if (w == worker) StopClicking(); });
             ShowState();
         }
 
@@ -226,20 +211,6 @@ namespace ClickClack
             base.OnActivated(e);
             // The program that held the chosen hotkey may be gone by now.
             if (hotkey.Registered && hotkeyKey != settings.Hotkey && worker == null && !busy) RegisterHotkey();
-            if (sawAdministratorWindow && !askedAboutAdministrator && worker == null && !busy)
-                BeginInvoke((Action)delegate { OfferAdministrator("The window you were just using"); });
-        }
-
-        /// <summary>
-        /// Windows withholds even the hotkey while an administrator's window is active, so there ClickClack
-        /// would just seem dead. Remember having seen one, and ask when the user comes back.
-        /// </summary>
-        void WatchActiveWindow()
-        {
-            IntPtr active = Native.ActiveWindow;
-            if (active == lastActive) return;
-            lastActive = active;
-            if (Native.IsOutOfReach(active)) sawAdministratorWindow = true;
         }
 
         protected override void WndProc(ref Message m)
@@ -270,30 +241,6 @@ namespace ClickClack
             busy = true;
             MessageBox.Show(this, text, Title, MessageBoxButtons.OK, icon);
             busy = false;
-        }
-
-        void OfferAdministrator(string window)
-        {
-            askedAboutAdministrator = true;
-            if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
-            {
-                ShowMessage("Windows does not let other programs send input to that window.", MessageBoxIcon.Warning);
-                return;
-            }
-            busy = true;
-            var answer = MessageBox.Show(this, window + " runs as administrator, so Windows blocks ClickClack's hotkey, clicks and keys there.\n\n" +
-                "Restart ClickClack as administrator? Your settings are kept.", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            busy = false;
-            if (answer != DialogResult.Yes) return;
-
-            SaveSettings();
-            hotkey.Unregister(); // the new instance needs it
-            try
-            {
-                Process.Start(new ProcessStartInfo(Application.ExecutablePath) { Verb = "runas", UseShellExecute = true });
-                Close();
-            }
-            catch (Win32Exception) { RegisterHotkey(); } // declined
         }
 
         void PickLocation()
