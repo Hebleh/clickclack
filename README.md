@@ -28,7 +28,9 @@ The exe is not code-signed, so Windows SmartScreen may warn you the first time. 
 Good to know:
 
 - Keys go to whichever window is active. While that is ClickClack itself, it waits, so you can press Start and then switch to the window you want.
-- Programs running as administrator ignore input from normal programs. To click or type in one, run ClickClack as administrator too.
+- If another program already uses F6, ClickClack takes the next free key (F7, F8...) and shows it on the Start and Stop buttons.
+- Windows blocks the hotkey, clicks and keys while a program that runs as administrator is active. ClickClack notices, and when you switch back to it, it offers to restart as administrator.
+- Clicks and keys are held for up to 35 ms, so that games which check input once per frame see them.
 - A recording contains every key you press while recording, passwords included. It stays in memory unless you save it.
 - Settings are kept in `%APPDATA%\ClickClack\settings.ini`.
 - Some games forbid auto clickers. Check the rules before you use one.

@@ -1,13 +1,16 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.Reflection;
+using System.Security.Principal;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("ClickClack")]
 [assembly: AssemblyProduct("ClickClack")]
 [assembly: AssemblyDescription("Lightweight mouse and keyboard auto clicker")]
 [assembly: AssemblyCopyright("MIT License")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace ClickClack
 {
@@ -38,8 +41,13 @@ namespace ClickClack
 
         readonly Settings settings = Settings.Load();
         Hotkey hotkey;
+        Keys hotkeyKey; // settings.Hotkey, or a stand-in while another program holds that
         Worker worker;
         bool busy; // a dialog of ours is open
+
+        readonly Timer watch = new Timer { Interval = 500 };
+        IntPtr lastActive;
+        bool sawAdministratorWindow, askedAboutAdministrator;
 
         public MainForm()
         {
@@ -109,6 +117,9 @@ namespace ClickClack
             record.Click += delegate { OpenRecorder(); };
             ShowInputMode();
             ActiveControl = start;
+
+            watch.Tick += delegate { WatchActiveWindow(); };
+            watch.Start();
         }
 
         // ---- running ----
@@ -128,14 +139,19 @@ namespace ClickClack
                 FixedPosition = fixedPosition.Checked,
                 Position = new Point(Ui.Read(posX, int.MinValue), Ui.Read(posY, int.MinValue)),
             };
-            if (job.Keyboard && (job.Key & Keys.KeyCode) == (settings.Hotkey & Keys.KeyCode))
+            if (job.Keyboard && (job.Key & Keys.KeyCode) == (hotkeyKey & Keys.KeyCode))
             {
-                ShowMessage(KeyBox.NameOf(settings.Hotkey) + " is the start/stop hotkey, so it can't also be the key to press. " +
+                ShowMessage(KeyBox.NameOf(hotkeyKey) + " is the start/stop hotkey, so it can't also be the key to press. " +
                     "Pick another key, or change the hotkey in Hotkey setting.", MessageBoxIcon.Warning);
                 return;
             }
-            hotkey.AcceptAnyModifier(settings.Hotkey, true);
-            worker = Worker.Start(job.Run, this, delegate(Worker w) { if (w == worker) StopClicking(); });
+            hotkey.AcceptAnyModifier(hotkeyKey, true);
+            worker = Worker.Start(job.Run, this, delegate(Worker w)
+            {
+                if (w != worker) return;
+                StopClicking();
+                if (w.Blocked) OfferAdministrator("That window");
+            });
             ShowState();
         }
 
@@ -144,7 +160,7 @@ namespace ClickClack
             if (worker == null) return;
             worker.Stop();
             worker = null;
-            hotkey.AcceptAnyModifier(settings.Hotkey, false);
+            hotkey.AcceptAnyModifier(hotkeyKey, false);
             ShowState();
         }
 
@@ -159,12 +175,14 @@ namespace ClickClack
         void ShowState()
         {
             bool running = worker != null;
-            string suffix = hotkey.Registered ? " (" + KeyBox.NameOf(settings.Hotkey) + ")" : "";
+            string suffix = hotkey.Registered ? " (" + KeyBox.NameOf(hotkeyKey) + ")" : "";
             start.Text = "Start" + suffix;
             stop.Text = "Stop" + suffix;
             start.Enabled = hotkeySetting.Enabled = record.Enabled = !running;
             stop.Enabled = running;
-            Text = running ? "Clicking - " + Title : Title;
+            Text = running ? "Clicking - " + Title
+                : hotkey.Registered && hotkeyKey != settings.Hotkey ? Title + " - " + KeyBox.NameOf(settings.Hotkey) + " is in use, press " + KeyBox.NameOf(hotkeyKey)
+                : Title;
         }
 
         void ShowInputMode()
@@ -188,11 +206,40 @@ namespace ClickClack
 
         void RegisterHotkey()
         {
-            bool ok = hotkey.Register(settings.Hotkey);
+            hotkeyKey = settings.Hotkey;
+            hotkey.Register(hotkeyKey);
+            // Another clicker is probably open and holds it. Use the next free key for now.
+            for (Keys k = Keys.F6; k <= Keys.F11 && !hotkey.Registered; k++)
+            {
+                if (keyboard.Checked && (key.Value & Keys.KeyCode) == k) continue;
+                hotkeyKey = k;
+                hotkey.Register(k);
+            }
             ShowState();
-            if (!ok)
-                ShowMessage(KeyBox.NameOf(settings.Hotkey) + " is already used by another program, so it won't start or stop ClickClack. " +
-                    "Close that program, or choose another key in Hotkey setting.", MessageBoxIcon.Warning);
+            if (!hotkey.Registered)
+                ShowMessage("Other programs use F6 to F11, so there is no hotkey to start and stop ClickClack. " +
+                    "Choose another key in Hotkey setting.", MessageBoxIcon.Warning);
+        }
+
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            // The program that held the chosen hotkey may be gone by now.
+            if (hotkey.Registered && hotkeyKey != settings.Hotkey && worker == null && !busy) RegisterHotkey();
+            if (sawAdministratorWindow && !askedAboutAdministrator && worker == null && !busy)
+                BeginInvoke((Action)delegate { OfferAdministrator("The window you were just using"); });
+        }
+
+        /// <summary>
+        /// Windows withholds even the hotkey while an administrator's window is active, so there ClickClack
+        /// would just seem dead. Remember having seen one, and ask when the user comes back.
+        /// </summary>
+        void WatchActiveWindow()
+        {
+            IntPtr active = Native.ActiveWindow;
+            if (active == lastActive) return;
+            lastActive = active;
+            if (Native.IsOutOfReach(active)) sawAdministratorWindow = true;
         }
 
         protected override void WndProc(ref Message m)
@@ -225,6 +272,30 @@ namespace ClickClack
             busy = false;
         }
 
+        void OfferAdministrator(string window)
+        {
+            askedAboutAdministrator = true;
+            if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+            {
+                ShowMessage("Windows does not let other programs send input to that window.", MessageBoxIcon.Warning);
+                return;
+            }
+            busy = true;
+            var answer = MessageBox.Show(this, window + " runs as administrator, so Windows blocks ClickClack's hotkey, clicks and keys there.\n\n" +
+                "Restart ClickClack as administrator? Your settings are kept.", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            busy = false;
+            if (answer != DialogResult.Yes) return;
+
+            SaveSettings();
+            hotkey.Unregister(); // the new instance needs it
+            try
+            {
+                Process.Start(new ProcessStartInfo(Application.ExecutablePath) { Verb = "runas", UseShellExecute = true });
+                Close();
+            }
+            catch (Win32Exception) { RegisterHotkey(); } // declined
+        }
+
         void PickLocation()
         {
             busy = true;
@@ -246,7 +317,7 @@ namespace ClickClack
             busy = true;
             hotkey.Unregister();
             Hide();
-            using (var recorder = new RecorderForm(settings.Hotkey, Location)) recorder.ShowDialog();
+            using (var recorder = new RecorderForm(hotkeyKey, Location)) recorder.ShowDialog();
             Show();
             Activate();
             busy = false;
@@ -278,6 +349,11 @@ namespace ClickClack
         {
             base.OnFormClosing(e);
             if (worker != null) worker.StopAndWait();
+            SaveSettings();
+        }
+
+        void SaveSettings()
+        {
             settings.Hours = Ui.Read(hours, 0);
             settings.Minutes = Ui.Read(mins, 0);
             settings.Seconds = Ui.Read(secs, 0);

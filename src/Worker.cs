@@ -11,6 +11,10 @@ namespace ClickClack
         readonly ManualResetEvent stop = new ManualResetEvent(false);
         readonly Stopwatch clock = Stopwatch.StartNew();
         Thread thread;
+        IntPtr lastTarget;
+
+        /// <summary>The job ended because its target runs as administrator and ClickClack does not.</summary>
+        public bool Blocked { get; private set; }
 
         public static Worker Start(Action<Worker> job, Control ui, Action<Worker> finished)
         {
@@ -50,6 +54,14 @@ namespace ClickClack
             }
         }
 
+        /// <summary>Returns false, and sets Blocked, if Windows would drop input sent to this window.</summary>
+        public bool CanReach(IntPtr target)
+        {
+            if (target == lastTarget) return true;
+            lastTarget = target;
+            return !(Blocked = Native.IsOutOfReach(target));
+        }
+
         /// <summary>
         /// Keys always go to the active window, so hold them back while that is ClickClack itself.
         /// Returns false if the job was stopped.
@@ -65,7 +77,7 @@ namespace ClickClack
     /// <summary>One press of Start: clicks a mouse button or a key at an interval.</summary>
     sealed class ClickJob
     {
-        const double KeyHoldMs = 15; // long enough for games that poll the keyboard once per frame
+        const double HoldMs = 35; // games look at the input once per frame; this spans one at 30 fps
 
         public bool Keyboard;
         public Keys Key;             // may include Ctrl/Shift/Alt
@@ -80,21 +92,27 @@ namespace ClickClack
         public void Run(Worker w)
         {
             var random = new Random();
+            // At short intervals hold for half of the time available, and below 3 ms not at all.
+            double hold = Math.Min(HoldMs, IntervalMs / (Presses * 2.0));
+            if (hold < 3) hold = 0;
             double next = w.Now;
             int done = 0;
             while (true)
             {
                 if (Keyboard)
                 {
-                    if (!w.WaitForOtherWindow()) return;
-                    PressKey(w);
+                    if (!w.WaitForOtherWindow() || !w.CanReach(Native.ActiveWindow)) return;
+                    PressKey(w, hold);
                 }
                 else
                 {
                     if (FixedPosition) Native.Cursor = Position;
+                    if (!w.CanReach(Native.WindowAt(Native.Cursor))) return;
                     for (int i = 0; i < Presses; i++)
                     {
+                        if (i > 0) w.Sleep(hold);
                         Native.SendMouse(Button, true);
+                        w.Sleep(hold);
                         Native.SendMouse(Button, false);
                     }
                 }
@@ -108,11 +126,10 @@ namespace ClickClack
             }
         }
 
-        void PressKey(Worker w)
+        void PressKey(Worker w, double hold)
         {
             Keys key = Key & Keys.KeyCode;
             bool ctrl = (Key & Keys.Control) != 0, shift = (Key & Keys.Shift) != 0, alt = (Key & Keys.Alt) != 0;
-            double hold = Math.Min(KeyHoldMs, (double)IntervalMs / (Presses * 2));
 
             if (ctrl) Native.SendKey(Keys.ControlKey, true);
             if (shift) Native.SendKey(Keys.ShiftKey, true);

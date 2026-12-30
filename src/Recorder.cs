@@ -172,6 +172,7 @@ namespace ClickClack
                             if (!w.WaitForOtherWindow()) return;
                             start += w.Now - due;
                         }
+                        if (s.IsPress && !w.CanReach(s.IsKey ? Native.ActiveWindow : Native.WindowAt(s.At))) return;
                         Play(s);
                         if (s.IsPress) held[s] = true;
                         else if (s.IsRelease)
@@ -293,7 +294,13 @@ namespace ClickClack
             if (steps.Count == 0) return;
             var job = new PlaybackJob { Steps = steps, Repeat = repeatTimes.Checked ? (int)times.Value : 0, Speed = Speeds[speed.SelectedIndex] };
             hotkey.AcceptAnyModifier(hotkeyKey, true);
-            worker = Worker.Start(job.Run, this, delegate(Worker w) { if (w == worker) StopPlaying(); });
+            worker = Worker.Start(job.Run, this, delegate(Worker w)
+            {
+                if (w != worker) return;
+                StopPlaying();
+                if (w.Blocked) ShowError("Playback stopped: the next window runs as administrator, so Windows blocks input from ClickClack. " +
+                    "Save the recording, then run ClickClack as administrator and open it there.");
+            });
             ShowState();
         }
 
